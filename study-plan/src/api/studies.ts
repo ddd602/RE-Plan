@@ -302,3 +302,17 @@ export async function getStudyStatistics(
     },
   };
 }
+
+export function getUnrecordedStudies(
+  goalId: number,
+  signal?: AbortSignal
+) {
+  if (!Number.isSafeInteger(goalId) || goalId <= 0) {
+    throw new Error("학습 목표를 먼저 불러와 주세요.");
+  }
+
+  return apiRequest<components["schemas"]["UnrecordedList"]>(
+    `/goals/${goalId}/unrecorded`,
+    { signal }
+  );
+}

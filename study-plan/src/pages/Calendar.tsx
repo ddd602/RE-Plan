@@ -1,95 +1,195 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { ChevronLeft, ChevronRight } from "lucide-react";
-import { useNavigate } from "react-router-dom";
+import {
+  Link,
+  useLocation,
+  useNavigate,
+  useSearchParams,
+} from "react-router-dom";
+
 import MobileLayout from "../components/Layout";
 import BottomNav from "../components/BottomNav";
+import useSavedGoal from "../hooks/useSavedGoal";
 import usePlanContext from "../hooks/usePlanContext";
+import { isValidDate } from "../api/plans";
 
-const weekdays = [
-  "일요일",
-  "월요일",
-  "화요일",
-  "수요일",
-  "목요일",
-  "금요일",
-  "토요일",
-];
+import {
+  getCalendarMonth,
+  getCalendarDay,
+  getKoreaDateKey,
+  formatCalendarDate,
+  formatStudyMinutes,
+} from "../api/calendar";
 
-function toDateString(date: Date) {
-  const year = date.getFullYear();
-  const month = String(date.getMonth() + 1).padStart(2, "0");
-  const day = String(date.getDate()).padStart(2, "0");
+import type { CalendarMonth, DayView } from "../api/calendar";
 
-  return `${year}-${month}-${day}`;
-}
+const statusLabels = {
+  PLANNED: "학습 예정",
+  DONE: "완료",
+  PARTIAL: "일부 진행",
+  SKIPPED: "미진행",
+  OFF: "학습 불가일",
+  UNRECORDED: "기록 미입력",
+} as const;
 
-function formatHours(hours: number) {
-  const totalMinutes = Math.round(hours * 60);
-  const hour = Math.floor(totalMinutes / 60);
-  const minute = totalMinutes % 60;
-
-  if (minute === 0) return `${hour}시간`;
-  if (hour === 0) return `${minute}분`;
-
-  return `${hour}시간 ${minute}분`;
-}
+const statusMarks = {
+  PLANNED: "·",
+  DONE: "●",
+  PARTIAL: "◐",
+  SKIPPED: "○",
+  OFF: "—",
+  UNRECORDED: "!",
+} as const;
 
 export default function Calendar() {
   const navigate = useNavigate();
-  const { schedule, personalSchedules } = usePlanContext();
+  const location = useLocation();
+  const [searchParams, setSearchParams] = useSearchParams();
 
-  const [month, setMonth] = useState(() => {
-    const today = new Date();
-    return new Date(today.getFullYear(), today.getMonth(), 1);
-  });
+  const saved = useSavedGoal();
+  const { personalSchedules, planRevision } = usePlanContext();
 
-  const [selectedDate, setSelectedDate] = useState(
-    () => new Date()
-  );
+  const detail = saved.data?.detail;
+  const goalId =
+    !saved.isLoading && !saved.error && detail?.has_plan
+      ? detail.id
+      : null;
 
-  const year = month.getFullYear();
-  const monthIndex = month.getMonth();
+  const queryDate = searchParams.get("date") ?? "";
+  const selectedDate = isValidDate(queryDate)
+    ? queryDate
+    : getKoreaDateKey();
 
-  // 월요일부터 시작하도록 앞쪽 빈칸 계산
+  const monthKey = selectedDate.slice(0, 7);
+  const [year, monthNumber] = monthKey.split("-").map(Number);
+
   const blankCount =
-    (new Date(year, monthIndex, 1).getDay() + 6) % 7;
+    (new Date(Date.UTC(year, monthNumber - 1, 1)).getUTCDay() + 6) % 7;
 
   const lastDay = new Date(
-    year,
-    monthIndex + 1,
-    0
-  ).getDate();
+    Date.UTC(year, monthNumber, 0)
+  ).getUTCDate();
 
-  const selectedKey = toDateString(selectedDate);
+  const [monthData, setMonthData] = useState<CalendarMonth | null>(null);
+  const [dayData, setDayData] = useState<DayView | null>(null);
+  const [monthLoading, setMonthLoading] = useState(false);
+  const [dayLoading, setDayLoading] = useState(false);
+  const [monthError, setMonthError] = useState("");
+  const [dayError, setDayError] = useState("");
+  const [retryCount, setRetryCount] = useState(0);
 
-  function getDayInfo(date: Date) {
-    const personal = personalSchedules.find(
-      (item) => item.date === toDateString(date)
-    );
+  const notice = (
+    location.state as { notice?: string } | null
+  )?.notice;
 
-    const basicHours =
-      schedule.find(
-        (item) => item.day === weekdays[date.getDay()]
-      )?.hours ?? 0;
+  useEffect(() => {
+    const controller = new AbortController();
+    setMonthData(null);
+    setMonthError("");
 
-    return {
-      hours: personal?.hours ?? basicHours,
-      personal,
-    };
+    if (goalId === null) {
+      setMonthLoading(false);
+      return () => controller.abort();
+    }
+
+    setMonthLoading(true);
+
+    async function load() {
+      try {
+        const result = await getCalendarMonth(
+          goalId as number,
+          monthKey,
+          controller.signal
+        );
+
+        if (!controller.signal.aborted) setMonthData(result);
+      } catch (error) {
+        if (!controller.signal.aborted) {
+          setMonthError(
+            error instanceof Error
+              ? error.message
+              : "캘린더를 불러오지 못했어요."
+          );
+        }
+      } finally {
+        if (!controller.signal.aborted) setMonthLoading(false);
+      }
+    }
+
+    void load();
+    return () => controller.abort();
+  }, [goalId, monthKey, planRevision, retryCount]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    setDayData(null);
+    setDayError("");
+
+    if (goalId === null) {
+      setDayLoading(false);
+      return () => controller.abort();
+    }
+
+    setDayLoading(true);
+
+    async function load() {
+      try {
+        const result = await getCalendarDay(
+          goalId as number,
+          selectedDate,
+          controller.signal
+        );
+
+        if (!controller.signal.aborted) setDayData(result);
+      } catch (error) {
+        if (!controller.signal.aborted) {
+          setDayError(
+            error instanceof Error
+              ? error.message
+              : "선택한 날짜의 학습을 불러오지 못했어요."
+          );
+        }
+      } finally {
+        if (!controller.signal.aborted) setDayLoading(false);
+      }
+    }
+
+    void load();
+    return () => controller.abort();
+  }, [goalId, selectedDate, planRevision, retryCount]);
+
+  function selectDate(value: string) {
+    setSearchParams({ date: value }, { replace: true });
   }
-
-  const selectedInfo = getDayInfo(selectedDate);
 
   function changeMonth(direction: number) {
-    const nextMonth = new Date(
+    const next = new Date(Date.UTC(
       year,
-      monthIndex + direction,
+      monthNumber - 1 + direction,
       1
-    );
+    ));
 
-    setMonth(nextMonth);
-    setSelectedDate(nextMonth);
+    selectDate(next.toISOString().slice(0, 10));
   }
+
+  // 날짜를 바꾼 직후에도 이전 날짜의 응답을 보여주지 않음
+  const currentMonth =
+    monthData?.month === monthKey ? monthData : null;
+
+  const currentDay =
+    dayData?.date === selectedDate ? dayData : null;
+
+  const exception = personalSchedules.find(
+    (item) => item.date === selectedDate
+  );
+
+  const isPast = selectedDate < getKoreaDateKey();
+
+  const inStudyPeriod = Boolean(
+    detail &&
+    selectedDate >= detail.start_date &&
+    selectedDate <= detail.exam_date
+  );
 
   return (
     <MobileLayout
@@ -103,136 +203,213 @@ export default function Calendar() {
           >
             <ChevronLeft size={20} />
           </button>
-
           <span>캘린더</span>
         </div>
       }
       bottom={<BottomNav />}
     >
-      {/* 표시 중인 월 */}
-      <div className="flex items-center justify-between">
-        <h1 className="text-base font-medium">
-          {year}년 {monthIndex + 1}월
-        </h1>
-
-        <div className="flex gap-1">
+      {saved.isLoading ? (
+        <p role="status" className="text-sm text-gray-500">
+          학습 목표를 불러오고 있어요.
+        </p>
+      ) : saved.error ? (
+        <div>
+          <p role="alert" className="text-sm text-red-600">
+            {saved.error}
+          </p>
           <button
             type="button"
-            onClick={() => changeMonth(-1)}
-            aria-label="이전 달"
-            className="flex h-11 w-11 items-center justify-center"
+            onClick={saved.retry}
+            className="mt-4 h-12 w-full rounded-lg border border-gray-300"
           >
-            <ChevronLeft size={18} />
-          </button>
-
-          <button
-            type="button"
-            onClick={() => changeMonth(1)}
-            aria-label="다음 달"
-            className="flex h-11 w-11 items-center justify-center"
-          >
-            <ChevronRight size={18} />
+            다시 불러오기
           </button>
         </div>
-      </div>
+      ) : !detail || !detail.has_plan ? (
+        <Link
+          to="/goal"
+          className="block rounded-lg border border-gray-200 p-4 text-sm"
+        >
+          {detail
+            ? "학습 계획을 먼저 완성해 주세요."
+            : "학습 목표를 먼저 만들어 주세요."}
+        </Link>
+      ) : (
+        <>
+          {notice && (
+            <p role="status" className="mb-4 text-sm text-gray-600">
+              {notice}
+            </p>
+          )}
 
-      {/* 요일 */}
-      <div className="mt-4 grid grid-cols-7 text-center">
-        {["월", "화", "수", "목", "금", "토", "일"].map(
-          (day) => (
-            <span
-              key={day}
-              className="py-2 text-xs text-gray-500"
-            >
-              {day}
-            </span>
-          )
-        )}
-      </div>
+          <div className="flex items-center justify-between">
+            <h1 className="text-base font-medium">
+              {year}년 {monthNumber}월
+            </h1>
 
-      {/* 날짜 */}
-      <div className="grid grid-cols-7 gap-1">
-        {Array.from({ length: blankCount }, (_, index) => (
-          <div
-            key={`blank-${index}`}
-            aria-hidden="true"
-          />
-        ))}
+            <div className="flex gap-1">
+              <button
+                type="button"
+                onClick={() => changeMonth(-1)}
+                aria-label="이전 달"
+                className="flex h-11 w-11 items-center justify-center"
+              >
+                <ChevronLeft size={18} />
+              </button>
 
-        {Array.from({ length: lastDay }, (_, index) => {
-          const day = index + 1;
-          const date = new Date(year, monthIndex, day);
-          const dateKey = toDateString(date);
-          const isSelected = dateKey === selectedKey;
-          const isRestDay = getDayInfo(date).hours === 0;
+              <button
+                type="button"
+                onClick={() => changeMonth(1)}
+                aria-label="다음 달"
+                className="flex h-11 w-11 items-center justify-center"
+              >
+                <ChevronRight size={18} />
+              </button>
+            </div>
+          </div>
 
-          return (
-            <button
-              key={dateKey}
-              type="button"
-              aria-pressed={isSelected}
-              aria-label={`${monthIndex + 1}월 ${day}일${
-                isRestDay ? ", 학습 불가일" : ""
-              }`}
-              onClick={() => setSelectedDate(date)}
-              className={`flex min-h-12 min-w-0 flex-col items-center justify-center gap-1 rounded-lg ${
-                isSelected
-                  ? "bg-neutral-900 text-white"
-                  : isRestDay
-                    ? "bg-gray-50 text-gray-500"
-                    : "text-neutral-900"
-              }`}
-            >
-              <span className="text-sm font-semibold">
+          {monthLoading && (
+            <p role="status" className="mt-2 text-xs text-gray-500">
+              월별 일정을 불러오고 있어요.
+            </p>
+          )}
+
+          {monthError && (
+            <p role="alert" className="mt-2 text-sm text-red-600">
+              {monthError}
+            </p>
+          )}
+
+          <div className="mt-4 grid grid-cols-7 text-center">
+            {["월", "화", "수", "목", "금", "토", "일"].map((day) => (
+              <span key={day} className="py-2 text-xs text-gray-500">
                 {day}
               </span>
+            ))}
+          </div>
 
-              <span className="h-3 text-xs leading-3">
-                {isRestDay ? "—" : ""}
-              </span>
+          <div className="grid grid-cols-7 gap-1">
+            {Array.from({ length: blankCount }, (_, index) => (
+              <div key={`blank-${index}`} aria-hidden="true" />
+            ))}
+
+            {Array.from({ length: lastDay }, (_, index) => {
+              const day = index + 1;
+              const dateKey =
+                `${monthKey}-${String(day).padStart(2, "0")}`;
+
+              const info = currentMonth?.days.find(
+                (item) => item.date === dateKey
+              );
+
+              const status = info?.day_status;
+              const isSelected = dateKey === selectedDate;
+
+              return (
+                <button
+                  key={dateKey}
+                  type="button"
+                  aria-pressed={isSelected}
+                  aria-label={`${monthNumber}월 ${day}일${
+                    status ? `, ${statusLabels[status]}` : ""
+                  }`}
+                  onClick={() => selectDate(dateKey)}
+                  className={`flex min-h-12 min-w-0 flex-col items-center justify-center gap-1 rounded-lg ${
+                    isSelected
+                      ? "bg-neutral-900 text-white"
+                      : status === "OFF"
+                        ? "bg-gray-50 text-gray-500"
+                        : "text-neutral-900"
+                  }`}
+                >
+                  <span className="text-sm font-semibold">{day}</span>
+                  <span className="h-3 text-xs leading-3" aria-hidden="true">
+                    {status ? statusMarks[status] : ""}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+
+          <p className="mt-5 text-xs leading-5 text-gray-500">
+            ● 완료 · ◐ 일부 진행 · ○ 미진행 · ! 기록 미입력
+            <br />
+            · 예정 · — 학습 불가일
+          </p>
+
+          <div className="mt-4 rounded-lg border border-gray-200 bg-gray-50 p-4">
+            <h2 className="text-sm font-semibold">
+              {formatCalendarDate(selectedDate)} · 선택됨
+            </h2>
+
+            {dayLoading || (!currentDay && !dayError) ? (
+              <p role="status" className="mt-2 text-xs text-gray-500">
+                해당 날짜의 학습을 불러오고 있어요.
+              </p>
+            ) : dayError ? (
+              <p role="alert" className="mt-2 text-sm text-red-600">
+                {dayError}
+              </p>
+            ) : currentDay ? (
+              <p className="mt-2 text-xs leading-5 text-gray-500">
+                공부 가능 시간{" "}
+                {formatStudyMinutes(currentDay.available_minutes)}
+                {exception?.reason && ` · ${exception.reason}`}
+                <br />
+                {currentDay.day_status
+                  ? statusLabels[currentDay.day_status]
+                  : "배정된 학습 없음"}
+              </p>
+            ) : null}
+          </div>
+
+          {!dayError && !dayLoading && currentDay?.tasks.map((task) => (
+            <Link
+              key={task.id}
+              to={`/today-study?taskId=${task.id}`}
+              className="mt-3 block rounded-lg border border-gray-200 bg-white p-4"
+            >
+              <p className="text-xs text-gray-500">
+                {task.round}회독 · {statusLabels[task.status]}
+              </p>
+              <h3 className="mt-2 text-sm font-semibold">
+                {task.chapter_title}
+              </h3>
+              <p className="mt-2 text-xs leading-5 text-gray-500">
+                {task.start_page}–{task.end_page}페이지
+                {" · "}예상 {formatStudyMinutes(task.estimated_minutes)}
+              </p>
+            </Link>
+          ))}
+
+          {(monthError || dayError) && (
+            <button
+              type="button"
+              onClick={() => setRetryCount((count) => count + 1)}
+              className="mt-3 h-12 w-full rounded-lg border border-gray-300 text-sm"
+            >
+              일정 다시 불러오기
             </button>
-          );
-        })}
-      </div>
+          )}
 
-      <p className="mt-5 text-xs leading-5 text-gray-500">
-        — 학습 불가일 · 완료율 집계 제외
-      </p>
+          <button
+            type="button"
+            disabled={isPast || !inStudyPeriod}
+            onClick={() => navigate(`/calendar/edit/${selectedDate}`)}
+            className="mt-3 h-12 w-full rounded-lg border border-gray-300 text-sm font-semibold disabled:opacity-40"
+          >
+            이 날짜의 공부 시간 변경
+          </button>
 
-      {/* 선택한 날짜 */}
-      <div className="mt-4 rounded-lg border border-gray-200 bg-gray-50 p-4">
-        <h2 className="text-sm font-semibold">
-          {selectedDate.getMonth() + 1}월{" "}
-          {selectedDate.getDate()}일{" "}
-          {weekdays[selectedDate.getDay()]} · 선택됨
-        </h2>
-
-        <p className="mt-2 text-xs leading-5 text-gray-500">
-          {selectedInfo.hours === 0
-            ? "학습 불가일"
-            : `공부 가능 시간 ${formatHours(selectedInfo.hours)}`}
-
-          {selectedInfo.personal?.reason &&
-            ` · ${selectedInfo.personal.reason}`}
-
-          <br />
-
-          {selectedInfo.hours === 0
-            ? "완료율 집계에서 제외돼요."
-            : "학습 계획 연결 후 배정된 학습이 표시돼요."}
-        </p>
-      </div>
-
-      {/* 선택한 날짜의 상세 페이지로 이동 */}
-      <button
-        type="button"
-        onClick={() =>
-          navigate(`/calendar/edit/${selectedKey}`)
-        }
-        className="mt-3 h-12 w-full rounded-lg border border-gray-300 text-sm font-semibold"
-      >
-        이 날짜의 공부 시간 변경
-      </button>
+          {(isPast || !inStudyPeriod) && (
+            <p className="mt-2 text-xs text-gray-500">
+              {isPast
+                ? "지난 날짜의 공부 시간은 수정할 수 없어요."
+                : "학습 기간 안의 날짜만 수정할 수 있어요."}
+            </p>
+          )}
+        </>
+      )}
     </MobileLayout>
   );
 }

@@ -246,11 +246,23 @@ export default function Today() {
               )}
 
               {today.unrecorded_count > 0 && (
-                <p className="mt-4 text-xs leading-5 text-gray-500">
-                  기록을 확인하지 않은 학습이{" "}
-                  {today.unrecorded_count}개 있어요.
-                </p>
-              )}
+  <Link
+    to="/unrecorded"
+    className="mt-4 block rounded-lg border border-gray-200 bg-gray-50 p-4"
+  >
+    <p className="text-sm font-semibold">
+      확인하지 않은 학습 기록 {today.unrecorded_count}개
+    </p>
+
+    <p className="mt-2 text-xs leading-5 text-gray-500">
+      실제 진도를 입력하거나 미진행으로 확정해 주세요.
+    </p>
+
+    <span className="mt-3 inline-block text-xs font-semibold underline underline-offset-4">
+      지난 학습 기록 확인
+    </span>
+  </Link>
+)}
 
               <div className="mt-4 rounded-lg border border-gray-200 bg-gray-50 p-4">
                 <h2 className="text-sm font-semibold">
