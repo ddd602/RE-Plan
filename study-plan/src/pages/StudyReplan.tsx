@@ -1,8 +1,35 @@
 import { ChevronLeft } from "lucide-react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
+
 import MobileLayout from "../components/Layout";
-import { formatStudyDate } from "./TodayStudy";
-import type { SaveStudyResponse } from "../api/studies";
+import { formatMinutes, formatStudyDate } from "./TodayStudy";
+import type {
+  SaveStudyResponse,
+  ScheduleChange,
+} from "../api/studies";
+
+function TaskList({
+  items,
+}: {
+  items: ScheduleChange["before"];
+}) {
+  if (items.length === 0) {
+    return <p className="text-xs text-gray-500">배정된 학습 없음</p>;
+  }
+
+  return (
+    <ul className="space-y-2">
+      {items.map((item, index) => (
+        <li key={index} className="text-xs leading-5 text-gray-500">
+          {item.chapter_title}
+          <br />
+          {item.start_page}–{item.end_page}p
+          {" · "}예상 {formatMinutes(item.estimated_minutes)}
+        </li>
+      ))}
+    </ul>
+  );
+}
 
 export default function StudyReplan() {
   const navigate = useNavigate();
@@ -19,12 +46,18 @@ export default function StudyReplan() {
     );
   }
 
-  const { record, changes, needsGoalAdjustment } = result;
+  const {
+    record,
+    changes,
+    completedRange,
+    remainingRange,
+    planChange,
+    needsGoalAdjustment,
+  } = result;
 
-  const completedPages =
-    record.completedEndPage === null
-      ? 0
-      : record.completedEndPage - record.startPage + 1;
+  const completedPages = completedRange
+    ? completedRange.end_page - completedRange.start_page + 1
+    : 0;
 
   return (
     <MobileLayout
@@ -65,7 +98,7 @@ export default function StudyReplan() {
       <h1 className="text-2xl font-bold leading-snug">
         {needsGoalAdjustment
           ? "남은 공부 시간을 확인해 주세요"
-          : changes.length > 0
+          : planChange
             ? "남은 계획을 다시 맞췄어요"
             : "학습 기록을 저장했어요"}
       </h1>
@@ -73,16 +106,24 @@ export default function StudyReplan() {
       <div className="mt-5 rounded-lg border border-gray-200 bg-gray-50 p-4">
         <h2 className="text-sm font-semibold">
           {completedPages > 0
-            ? `완료한 ${completedPages}페이지는 그대로`
+            ? `완료한 ${completedPages}페이지를 기록했어요`
             : "미진행 기록을 저장했어요"}
         </h2>
 
         <p className="mt-2 text-xs leading-5 text-gray-500">
-          {completedPages > 0
-            ? `${record.startPage}–${record.completedEndPage}p 학습 기록을 저장했어요.`
+          {completedRange
+            ? `${completedRange.start_page}–${completedRange.end_page}p 학습 기록을 저장했어요.`
             : "완료한 범위 없이 미진행 상태로 기록했어요."}
           <br />
           실제 공부 시간 {record.actualMinutes}분
+
+          {remainingRange && (
+            <>
+              <br />
+              남은 범위 {remainingRange.start_page}–
+              {remainingRange.end_page}p
+            </>
+          )}
         </p>
       </div>
 
@@ -92,28 +133,50 @@ export default function StudyReplan() {
 
       <div className="mt-4 flex flex-col gap-3">
         {changes.length > 0 ? (
-          changes.map((change) => (
+          changes.map((change, index) => (
             <div
-              key={change.id}
+              key={`${change.date}-${index}`}
               className="rounded-lg border border-gray-200 bg-gray-50 p-4"
             >
               <h3 className="text-sm font-semibold">
                 {formatStudyDate(change.date)}
-                {" · "}
-                {change.availableHours}시간
               </h3>
 
-              <p className="mt-2 text-xs leading-5 text-gray-500">
-                {change.before} → {change.after}
-              </p>
+              <div className="mt-3">
+                <p className="mb-1 text-xs font-semibold">변경 전</p>
+                <TaskList items={change.before} />
+              </div>
+
+              <div className="mt-3 border-t border-gray-200 pt-3">
+                <p className="mb-1 text-xs font-semibold">변경 후</p>
+                <TaskList items={change.after} />
+              </div>
             </div>
           ))
         ) : (
           <p className="text-sm text-gray-500">
-            변경된 일정이 없어요.
+            {planChange
+              ? "계획을 다시 계산했으며 표시할 날짜별 변경 내역은 없어요."
+              : "일정 변경 없이 학습 기록을 저장했어요."}
           </p>
         )}
       </div>
+
+      {(planChange?.preserved?.length ?? 0) > 0 && (
+        <div className="mt-4 rounded-lg border border-gray-200 p-4">
+          <h2 className="text-sm font-semibold">유지된 완료 범위</h2>
+
+          {planChange?.preserved?.map((range, index) => (
+            <p
+              key={index}
+              className="mt-2 text-xs leading-5 text-gray-500"
+            >
+              {range.round}회독 · {range.start_page}–
+              {range.end_page}페이지
+            </p>
+          ))}
+        </div>
+      )}
 
       {needsGoalAdjustment && (
         <Link
@@ -125,9 +188,9 @@ export default function StudyReplan() {
       )}
 
       <p className="mt-5 text-xs leading-5 text-gray-500">
-        학습 불가일 제외 · 날짜별 가능 시간 이내
+        완료한 기록은 유지하고,
         <br />
-        다음 날에 남은 분량을 모두 몰지 않아요.
+        남은 공부 가능 시간에 맞춰 계획을 조정해요.
       </p>
     </MobileLayout>
   );

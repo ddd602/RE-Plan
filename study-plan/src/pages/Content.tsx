@@ -1,29 +1,35 @@
-import { useState } from "react";
-import OnboardingProgress from "../components/OnboardingProgress";
+import { useRef, useState } from "react";
 import type { ChangeEvent } from "react";
-import MobileLayout from "../components/Layout";
-import usePlanContext from "../hooks/usePlanContext";
-import { analyzeChapterPhotos } from "../api/chapters";
 import {
   ChevronLeft,
   ChevronUp,
   ChevronDown,
   Trash2,
 } from "lucide-react";
-import { useNavigate } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 
-
+import MobileLayout from "../components/Layout";
+import OnboardingProgress from "../components/OnboardingProgress";
+import usePlanContext from "../hooks/usePlanContext";
+import { analyzeChapterPhotos } from "../api/chapters";
 
 type AnalysisFailure = {
   message: string;
   failedPhotoNumbers: number[];
 };
 
-
 export default function Content() {
   const navigate = useNavigate();
-  const { photos, setPhotos, chapters, setChapters } =
-    usePlanContext();
+
+  const {
+    bookId,
+    photos,
+    setPhotos,
+    chapters,
+    setChapters,
+  } = usePlanContext();
+
+  const analyzingRef = useRef(false);
 
   const [failure, setFailure] = useState<AnalysisFailure | null>(null);
   const [isAnalyzing, setIsAnalyzing] = useState(false);
@@ -31,6 +37,14 @@ export default function Content() {
 
   function addPhotos(event: ChangeEvent<HTMLInputElement>) {
     const files = Array.from(event.target.files ?? []);
+    event.target.value = "";
+
+    if (analyzingRef.current || files.length === 0) return;
+
+    if (photos.length + files.length > 10) {
+      setNotice("목차 사진은 최대 10장까지 선택할 수 있어요.");
+      return;
+    }
 
     const addedPhotos = files.map((file) => ({
       id: crypto.randomUUID(),
@@ -39,20 +53,30 @@ export default function Content() {
 
     setPhotos((previous) => [...previous, ...addedPhotos]);
     setNotice("");
-    event.target.value = "";
   }
 
   function removePhoto(id: string) {
+    if (analyzingRef.current) return;
+
     setPhotos((previous) =>
       previous.filter((photo) => photo.id !== id)
     );
+
+    setNotice("");
   }
 
   function movePhoto(index: number, direction: -1 | 1) {
+    if (analyzingRef.current) return;
+
     setPhotos((previous) => {
       const targetIndex = index + direction;
 
-      if (targetIndex < 0 || targetIndex >= previous.length) {
+      if (
+        index < 0 ||
+        index >= previous.length ||
+        targetIndex < 0 ||
+        targetIndex >= previous.length
+      ) {
         return previous;
       }
 
@@ -66,46 +90,55 @@ export default function Content() {
       return updated;
     });
   }
-async function handleAnalyze() {
-  if (isAnalyzing) return;
 
-  setNotice("");
+  async function handleAnalyze() {
+    if (analyzingRef.current) return;
 
-  if (photos.length === 0) {
-    setFailure(null);
-    setNotice("분석할 사진을 먼저 선택해 주세요.");
-    return;
-  }
+    setNotice("");
 
-  setIsAnalyzing(true);
-
-  try {
-    const result = await analyzeChapterPhotos(photos);
-
-    if (result.success) {
-      // 성공한 분석 결과로 단원 목록 교체
-      setChapters(result.chapters);
-      setFailure(null);
-      navigate("/checkcontents");
-    } else {
-      // 실패 시 기존 사진과 단원 목록 유지
-      setFailure({
-        message: result.message,
-        failedPhotoNumbers: result.failedPhotoNumbers,
-      });
+    if (bookId === null) {
+      setNotice("학습 목표를 먼저 불러와 주세요.");
+      return;
     }
-  } catch (error) {
-    setFailure({
-      message:
+
+    if (photos.length === 0 || photos.length > 10) {
+      setFailure(null);
+      setNotice("분석할 사진을 1~10장 선택해 주세요.");
+      return;
+    }
+
+    analyzingRef.current = true;
+    setIsAnalyzing(true);
+
+    try {
+      const result = await analyzeChapterPhotos(bookId, photos);
+
+      // 일부 성공한 경우에도 인식된 결과를 보관.
+      // 결과가 하나도 없으면 기존 단원 정보를 유지.
+      if (result.chapters.length > 0) {
+        setChapters(result.chapters);
+      }
+
+      if (result.success) {
+        setFailure(null);
+        navigate("/checkcontents");
+      } else {
+        setFailure({
+          message: result.message,
+          failedPhotoNumbers: result.failedPhotoNumbers,
+        });
+      }
+    } catch (error) {
+      setNotice(
         error instanceof Error
           ? error.message
-          : "분석 요청을 완료하지 못했어요.",
-      failedPhotoNumbers: [],
-    });
-  } finally {
-    setIsAnalyzing(false);
+          : "분석 요청을 완료하지 못했어요."
+      );
+    } finally {
+      analyzingRef.current = false;
+      setIsAnalyzing(false);
+    }
   }
-}
 
   function selectPhotosAgain() {
     setFailure(null);
@@ -126,11 +159,8 @@ async function handleAnalyze() {
             type="button"
             disabled={isAnalyzing}
             onClick={() => {
-              if (failure) {
-                selectPhotosAgain();
-              } else {
-                navigate(-1);
-              }
+              if (failure) selectPhotosAgain();
+              else navigate(-1);
             }}
             aria-label="이전 화면으로 돌아가기"
             className="flex h-11 w-11 items-center justify-center disabled:opacity-40"
@@ -144,18 +174,35 @@ async function handleAnalyze() {
         </div>
       }
       bottom={
-        <button
-          type="button"
-          onClick={handleAnalyze}
-          disabled={isAnalyzing}
-          className="h-12 w-full rounded-lg bg-neutral-900 text-white disabled:opacity-40"
-        >
-          {isAnalyzing
-            ? "분석 중..."
-            : failure
-              ? "다시 분석하기"
-              : "목차 분석하기"}
-        </button>
+        <div className="flex flex-col gap-3">
+          {notice && (
+            <p role="alert" className="text-sm text-red-600">
+              {notice}
+            </p>
+          )}
+
+          {bookId === null ? (
+            <Link
+              to="/goal"
+              className="flex h-12 items-center justify-center rounded-lg bg-neutral-900 text-white"
+            >
+              학습 목표 불러오기
+            </Link>
+          ) : (
+            <button
+              type="button"
+              onClick={handleAnalyze}
+              disabled={isAnalyzing}
+              className="h-12 w-full rounded-lg bg-neutral-900 text-white disabled:opacity-40"
+            >
+              {isAnalyzing
+                ? "분석 중..."
+                : failure
+                  ? "다시 분석하기"
+                  : "목차 분석하기"}
+            </button>
+          )}
+        </div>
       }
     >
       {failure ? (
@@ -170,7 +217,7 @@ async function handleAnalyze() {
           >
             <h2 className="text-sm font-semibold">
               {failure.failedPhotoNumbers.length > 0
-                ? `${failure.failedPhotoNumbers.join(", ")}번 사진을 확인해 주세요`
+                ? `${failure.failedPhotoNumbers.length}장의 사진을 인식하지 못했어요`
                 : "분석을 완료하지 못했어요"}
             </h2>
 
@@ -179,7 +226,7 @@ async function handleAnalyze() {
               {chapters.length > 0 && (
                 <>
                   <br />
-                  기존 단원 정보는 유지돼요.
+                  현재 보관된 단원 {chapters.length}개를 확인할 수 있어요.
                 </>
               )}
             </p>
@@ -215,6 +262,17 @@ async function handleAnalyze() {
             목차 직접 입력
           </button>
 
+          {chapters.length > 0 && (
+            <button
+              type="button"
+              onClick={() => navigate("/checkcontents")}
+              disabled={isAnalyzing}
+              className="mt-3 h-12 w-full rounded-lg border border-gray-300 text-sm disabled:opacity-40"
+            >
+              보관된 단원 확인
+            </button>
+          )}
+
           <p className="mt-4 text-xs leading-5 text-gray-500">
             일시적인 분석 오류라면 같은 사진으로
             <br />
@@ -230,13 +288,11 @@ async function handleAnalyze() {
           </h1>
 
           <div className="mt-6 rounded-lg border border-gray-200 bg-gray-50 p-4">
-            <p className="text-sm font-semibold">
-              + 목차 사진 추가
-            </p>
+            <p className="text-sm font-semibold">+ 목차 사진 추가</p>
             <p className="mt-2 text-xs leading-relaxed text-gray-500">
               단원명과 페이지가 잘 보이게 찍어주세요.
               <br />
-              목차가 여러 장이면 모두 추가해 주세요.
+              목차가 여러 장이면 최대 10장까지 추가해 주세요.
             </p>
           </div>
 
@@ -280,10 +336,7 @@ async function handleAnalyze() {
             ) : (
               <ul className="mt-3 flex flex-col gap-2">
                 {photos.map((photo, index) => (
-                  <li
-                    key={photo.id}
-                    className="flex items-center gap-2"
-                  >
+                  <li key={photo.id} className="flex items-center gap-2">
                     <span className="shrink-0 text-xs text-gray-500">
                       {String(index + 1).padStart(2, "0")}
                     </span>
@@ -334,11 +387,14 @@ async function handleAnalyze() {
             )}
           </div>
 
-          {notice && (
-            <p role="alert" className="mt-3 text-sm text-red-600">
-              {notice}
-            </p>
-          )}
+          <button
+            type="button"
+            onClick={openManualInput}
+            disabled={isAnalyzing || bookId === null}
+            className="mt-4 h-12 w-full rounded-lg border border-gray-300 text-sm disabled:opacity-40"
+          >
+            목차 직접 입력
+          </button>
 
           <p className="mt-4 text-xs leading-relaxed text-gray-500">
             분석에는 잠시 시간이 걸릴 수 있어요.

@@ -1,7 +1,8 @@
 import { ChevronLeft } from "lucide-react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
+
 import MobileLayout from "../components/Layout";
-import { formatMinutes } from "./TodayStudy";
+import { formatMinutes, formatStudyDate } from "./TodayStudy";
 import type { SaveStudyResponse } from "../api/studies";
 
 export default function StudyComplete() {
@@ -19,14 +20,19 @@ export default function StudyComplete() {
     );
   }
 
-  const { record, nextStudy } = result;
+  const {
+    record,
+    completedRange,
+    nextStudy,
+    needsGoalAdjustment,
+  } = result;
 
   const heading =
     record.status === "completed"
-      ? "오늘의 목표를 마쳤어요"
+      ? "이번 학습 목표를 마쳤어요"
       : record.status === "partial"
-        ? "오늘 공부한 내용을 기록했어요"
-        : "오늘은 미진행으로 기록했어요";
+        ? "공부한 내용을 기록했어요"
+        : "미진행으로 기록했어요";
 
   const status =
     record.status === "completed"
@@ -71,9 +77,9 @@ export default function StudyComplete() {
           {record.title}
           <br />
           {record.round}회독 ·{" "}
-          {record.completedEndPage === null
-            ? "완료한 페이지 없음"
-            : `${record.startPage}–${record.completedEndPage}페이지`}
+          {completedRange
+            ? `${completedRange.start_page}–${completedRange.end_page}페이지`
+            : "완료한 페이지 없음"}
         </p>
       </div>
 
@@ -90,24 +96,37 @@ export default function StudyComplete() {
       </label>
 
       <div className="mt-4 rounded-lg border border-gray-200 bg-gray-50 p-4">
-        <h2 className="text-sm font-semibold">다음 학습 미리보기</h2>
+        <h2 className="text-sm font-semibold">
+          다음 학습 미리보기
+        </h2>
 
         <p className="mt-2 text-xs leading-5 text-gray-500">
           {nextStudy ? (
             <>
+              {formatStudyDate(nextStudy.date)} · {nextStudy.round}회독
+              <br />
               {nextStudy.title}
               <br />
               {nextStudy.startPage}–{nextStudy.endPage}페이지
               {" · "}예상 {formatMinutes(nextStudy.estimatedMinutes)}
             </>
           ) : (
-            "다음에 배정된 학습이 없어요."
+            "현재 응답에 다음 학습이 없어요. 오늘 또는 캘린더에서 전체 일정을 확인해 주세요."
           )}
         </p>
       </div>
 
+      {needsGoalAdjustment && (
+        <Link
+          to="/adjust-goal"
+          className="mt-4 flex h-12 items-center justify-center rounded-lg border border-gray-300 text-sm font-semibold"
+        >
+          목표 조정 확인
+        </Link>
+      )}
+
       <p className="mt-5 text-xs leading-5 text-gray-500">
-        완료한 범위와 실제 공부 시간을 저장했어요.
+        학습 기록 저장이 완료됐어요.
       </p>
     </MobileLayout>
   );

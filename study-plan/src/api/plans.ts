@@ -1,48 +1,42 @@
 import { apiRequest } from "./client";
+import type { components } from "./schema";
 import type {
-  Goal,
-  Chapter,
   DaySchedule,
   PersonalSchedule,
   PlanPreview,
 } from "../contexts/PlanContext";
 
-export type CreatePlanRequest = {
-  goal: Goal;
-  chapters: Chapter[];
-  readingCount: number;
-  strategy: "ai" | "all";
-  schedule: DaySchedule[];
-  personalSchedules: PersonalSchedule[];
+type Weekly = components["schemas"]["WeeklyAvailability"]["weekly"];
+type ServerPlan = components["schemas"]["Plan"];
+
+export const WEEKDAYS = [
+  { day: "월요일", key: "MON" },
+  { day: "화요일", key: "TUE" },
+  { day: "수요일", key: "WED" },
+  { day: "목요일", key: "THU" },
+  { day: "금요일", key: "FRI" },
+  { day: "토요일", key: "SAT" },
+  { day: "일요일", key: "SUN" },
+] as const;
+
+export type PlanPreviewResult = {
+  plan: PlanPreview;
+  finalReview: {
+    startDate: string;
+    endDate: string;
+  } | null;
 };
 
-// 백엔드와 합의 후 수정
-const PLAN_PATHS = {
-  preview: "/plans/preview",
-  activate: (id: string) =>
-    `/plans/${encodeURIComponent(id)}/activate`,
-};
-
-function isObject(
-  value: unknown
-): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null;
-}
-
-function isId(value: unknown): value is string | number {
-  return (
-    (typeof value === "string" && value.length > 0) ||
-    (typeof value === "number" && Number.isSafeInteger(value))
-  );
-}
-
-function isDateString(value: unknown): value is string {
-  if (
-    typeof value !== "string" ||
-    !/^\d{4}-\d{2}-\d{2}$/.test(value)
-  ) {
-    return false;
+function goalPath(goalId: number) {
+  if (!Number.isSafeInteger(goalId) || goalId <= 0) {
+    throw new Error("학습 목표를 먼저 불러와 주세요.");
   }
+
+  return `/goals/${goalId}`;
+}
+
+export function isValidDate(value: string) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
 
   const date = new Date(`${value}T00:00:00Z`);
 
@@ -52,142 +46,201 @@ function isDateString(value: unknown): value is string {
   );
 }
 
-// 임시 응답 구조: { plan: { id, rounds, firstStudy, canAchieveGoal } }
-function parsePlanResponse(data: unknown): PlanPreview {
-  if (!isObject(data) || !isObject(data.plan)) {
-    throw new Error("계획 생성 응답에 계획 정보가 없어요.");
+export function hoursToMinutes(hours: number) {
+  if (!Number.isFinite(hours) || hours < 0 || hours > 24) {
+    throw new Error("공부 가능 시간은 0~24시간으로 입력해 주세요.");
   }
 
-  const plan = data.plan;
+  return Math.round(hours * 60);
+}
 
+export function weeklyToSchedule(weekly: Weekly): DaySchedule[] {
+  return WEEKDAYS.map(({ day, key }) => ({
+    day,
+    hours: (weekly[key] ?? 0) / 60,
+  }));
+}
+
+export function exceptionToSchedule(
+  item: components["schemas"]["ScheduleExceptionRead"]
+): PersonalSchedule {
+  return {
+    date: item.date,
+    hours: item.available_minutes / 60,
+    reason: item.memo ?? "",
+  };
+}
+
+export async function saveReadingStrategy(
+  goalId: number,
+  readingCount: number,
+  strategy: "ai" | "all"
+) {
   if (
-    !isId(plan.id) ||
-    !Array.isArray(plan.rounds) ||
-    typeof plan.canAchieveGoal !== "boolean"
+    !Number.isInteger(readingCount) ||
+    readingCount < 1 ||
+    readingCount > 5
   ) {
-    throw new Error("계획 생성 응답 형식이 예상과 달라요.");
+    throw new Error("목표 회독 수는 1~5회독으로 설정해 주세요.");
   }
 
-  const rounds = plan.rounds.map((item: unknown) => {
-    if (
-      !isObject(item) ||
-      !isId(item.id) ||
-      typeof item.label !== "string" ||
-      !isDateString(item.startDate) ||
-      !isDateString(item.endDate) ||
-      item.endDate < item.startDate
-    ) {
-      throw new Error("회독별 일정 응답 형식을 확인해 주세요.");
+  const body: components["schemas"]["GoalUpdate"] = {
+    target_rounds: readingCount,
+    round_mode: strategy === "ai" ? "STRATEGIC" : "FULL",
+  };
+
+  return apiRequest<components["schemas"]["GoalUpdated"]>(
+    goalPath(goalId),
+    {
+      method: "PATCH",
+      body: JSON.stringify(body),
+    }
+  );
+}
+
+export async function saveWeeklySchedule(
+  goalId: number,
+  schedule: DaySchedule[]
+) {
+  if (
+    schedule.length !== 7 ||
+    new Set(schedule.map((item) => item.day)).size !== 7
+  ) {
+    throw new Error("월요일부터 일요일까지 7일을 모두 설정해 주세요.");
+  }
+
+  const weekly: Weekly = {};
+
+  for (const { day, key } of WEEKDAYS) {
+    const item = schedule.find((entry) => entry.day === day);
+
+    if (!item) {
+      throw new Error(`${day} 공부 시간을 설정해 주세요.`);
     }
 
-    return {
-      id: String(item.id),
-      label: item.label,
-      startDate: item.startDate,
-      endDate: item.endDate,
-    };
+    weekly[key] = hoursToMinutes(item.hours);
+  }
+
+  const body: components["schemas"]["WeeklyAvailability"] = {
+    weekly,
+  };
+
+  return apiRequest<
+    components["schemas"]["WeeklyAvailabilitySaved"]
+  >(`${goalPath(goalId)}/availability`, {
+    method: "PUT",
+    body: JSON.stringify(body),
   });
+}
 
-  if (new Set(rounds.map((item) => item.id)).size !== rounds.length) {
-    throw new Error("회독별 일정의 ID가 중복되어 있어요.");
+export async function getPersonalSchedules(
+  goalId: number,
+  signal?: AbortSignal
+): Promise<PersonalSchedule[]> {
+  const result = await apiRequest<
+    components["schemas"]["ScheduleExceptionList"]
+  >(`${goalPath(goalId)}/exceptions`, { signal });
+
+  return result.exceptions.map(exceptionToSchedule);
+}
+
+export async function savePersonalSchedule(
+  goalId: number,
+  item: PersonalSchedule
+) {
+  if (!isValidDate(item.date)) {
+    throw new Error("올바른 날짜를 선택해 주세요.");
   }
 
-  let firstStudy: PlanPreview["firstStudy"] = null;
-
-  if (plan.firstStudy !== null) {
-    const first = plan.firstStudy;
-
-    if (
-      !isObject(first) ||
-      typeof first.round !== "number" ||
-      !Number.isInteger(first.round) ||
-      first.round < 1 ||
-      typeof first.title !== "string" ||
-      typeof first.startPage !== "number" ||
-      !Number.isInteger(first.startPage) ||
-      first.startPage < 1 ||
-      typeof first.endPage !== "number" ||
-      !Number.isInteger(first.endPage) ||
-      first.endPage < first.startPage ||
-      typeof first.estimatedHours !== "number" ||
-      !Number.isFinite(first.estimatedHours) ||
-      first.estimatedHours <= 0
-    ) {
-      throw new Error("첫날 학습 응답 형식을 확인해 주세요.");
-    }
-
-    firstStudy = {
-      round: first.round,
-      title: first.title,
-      startPage: first.startPage,
-      endPage: first.endPage,
-      estimatedHours: first.estimatedHours,
-    };
+  if (Array.from(item.reason.trim()).length > 200) {
+    throw new Error("일정 메모는 200자 이하로 입력해 주세요.");
   }
+
+  const body: components["schemas"]["ScheduleExceptionIn"] = {
+    date: item.date,
+    available_minutes: hoursToMinutes(item.hours),
+    memo: item.reason.trim() || null,
+  };
+
+  // 같은 날짜를 보내면 해당 날짜의 설정을 갱신
+  return apiRequest<
+    components["schemas"]["ScheduleExceptionSaved"]
+  >(`${goalPath(goalId)}/exceptions`, {
+    method: "POST",
+    body: JSON.stringify(body),
+  });
+}
+
+export async function deletePersonalSchedule(
+  goalId: number,
+  date: string
+) {
+  if (!isValidDate(date)) {
+    throw new Error("삭제할 일정의 날짜를 확인해 주세요.");
+  }
+
+  return apiRequest<
+    components["schemas"]["ScheduleExceptionDeleted"]
+  >(`${goalPath(goalId)}/exceptions/${encodeURIComponent(date)}`, {
+    method: "DELETE",
+  });
+}
+
+function mapPlan(
+  goalId: number,
+  result: ServerPlan
+): PlanPreviewResult {
+  const first = result.first_task;
 
   return {
-    id: String(plan.id),
-    rounds,
-    firstStudy,
-    canAchieveGoal: plan.canAchieveGoal,
+    plan: {
+      // 서버가 별도 plan_id를 주지 않으므로 UI 식별용으로만 사용
+      id: `${goalId}:${result.version}`,
+      rounds: (result.rounds ?? []).map((round) => ({
+        id: String(round.round),
+        label: round.label,
+        startDate: round.start_date,
+        endDate: round.end_date,
+      })),
+      firstStudy: first
+        ? {
+            round: first.round,
+            title: first.chapter_title,
+            startPage: first.start_page,
+            endPage: first.end_page,
+            estimatedHours: first.estimated_minutes / 60,
+          }
+        : null,
+      canAchieveGoal: result.feasibility.achievable,
+    },
+    finalReview: result.final_review
+      ? {
+          startDate: result.final_review.start_date,
+          endDate: result.final_review.end_date,
+        }
+      : null,
   };
 }
 
 export async function createPlanPreview(
-  input: CreatePlanRequest
-): Promise<PlanPreview> {
-  if (
-    !input.goal.examName.trim() ||
-    !input.goal.bookTitle.trim()
-  ) {
-    throw new Error("시험명과 교재명을 입력해 주세요.");
-  }
+  goalId: number
+): Promise<PlanPreviewResult> {
+  const result = await apiRequest<ServerPlan>(
+    `${goalPath(goalId)}/plan`,
+    { method: "POST" }
+  );
 
-  if (
-    !isDateString(input.goal.startDate) ||
-    !isDateString(input.goal.examDate) ||
-    input.goal.examDate <= input.goal.startDate
-  ) {
-    throw new Error("시험 날짜는 학습 시작일 이후로 설정해 주세요.");
-  }
-
-  if (
-    input.goal.lastPage === null ||
-    !Number.isInteger(input.goal.lastPage) ||
-    input.goal.lastPage < 1
-  ) {
-    throw new Error("교재 마지막 페이지를 올바르게 입력해 주세요.");
-  }
-
-  if (input.chapters.length === 0) {
-    throw new Error("목차를 분석하거나 단원을 직접 추가해 주세요.");
-  }
-
-  if (
-    !Number.isInteger(input.readingCount) ||
-    input.readingCount < 1
-  ) {
-    throw new Error("목표 회독 수는 1 이상이어야 해요.");
-  }
-
-  const data = await apiRequest<unknown>(PLAN_PATHS.preview, {
-    method: "POST",
-    body: JSON.stringify({
-      goal: input.goal,
-      chapters: input.chapters,
-      readingCount: input.readingCount,
-      strategy: input.strategy,
-      schedule: input.schedule,
-      personalSchedules: input.personalSchedules,
-    }),
-  });
-
-  return parsePlanResponse(data);
+  return mapPlan(goalId, result);
 }
 
-export async function activatePlan(planId: string): Promise<void> {
-  // 임시 명세: 성공 시 HTTP 204 또는 JSON 응답
-  await apiRequest<unknown>(PLAN_PATHS.activate(planId), {
-    method: "POST",
-  });
+export async function getPlanPreview(
+  goalId: number,
+  signal?: AbortSignal
+): Promise<PlanPreviewResult> {
+  const result = await apiRequest<ServerPlan>(
+    `${goalPath(goalId)}/plan`,
+    { signal }
+  );
+
+  return mapPlan(goalId, result);
 }

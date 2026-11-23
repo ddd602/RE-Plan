@@ -2,56 +2,43 @@ import { createContext } from "react";
 import type { Dispatch, SetStateAction } from "react";
 
 export type Goal = {
-    examName: string;
-    examDate: string;
-    startDate: string;
-    bookTitle: string;
-    lastPage: number | null;
+  examName: string;
+  examDate: string;
+  startDate: string;
+  bookTitle: string;
+  lastPage: number | null;
 };
 
 export type Photo = {
-    id: string;
-    file: File;
+  id: string;
+  file: File;
 };
 
 export type Chapter = {
-    id: number;
-    title: string;
-    startPage: number;
-    endPage: number;
-    category: string;
-    difficulty: string;
-    estimatedHours: number;
+  id: number;
+  title: string;
+  startPage: number;
+  endPage: number;
+  category: string;
+  difficulty: string;
+  estimatedHours: number;
+
+  parentId?: number | null;
+  order?: number;
+  valueSource?: "AI" | "USER";
 };
 
 export type DaySchedule = {
-    day: string;    // 요일
-    hours: number; // 공부 가능 시간 — 0이면 공부 불가
+  day: string;
+  hours: number;
 };
-
-export const initialSchedule: DaySchedule[] = [
-    { day: "월요일", hours: 2 },
-    { day: "화요일", hours: 2 },
-    { day: "수요일", hours: 2 },
-    { day: "목요일", hours: 2 },
-    { day: "금요일", hours: 2 },
-    { day: "토요일", hours: 3 },
-    { day: "일요일", hours: 0 },
-];
 
 export type PersonalSchedule = {
-    date: string;   // 날짜 — "2026-11-03"
-    hours: number;  // 그날 공부 가능한 시간 — 0이면 학습 불가
-    reason: string; // 사유 — "개인 약속"
+  date: string;
+  hours: number;
+  reason: string;
 };
 
-export const initialGoal: Goal = {
-    examName: "",
-    examDate: "",
-    startDate: "",
-    bookTitle: "",
-    lastPage: null,
-};
 export type StudyRecord = {
   id: string;
   date: string;
@@ -85,32 +72,65 @@ export type PlanPreview = {
   canAchieveGoal: boolean;
 };
 
+export const initialGoal: Goal = {
+  examName: "",
+  examDate: "",
+  startDate: "",
+  bookTitle: "",
+  lastPage: null,
+};
+
+export const initialSchedule: DaySchedule[] = [
+  { day: "월요일", hours: 2 },
+  { day: "화요일", hours: 2 },
+  { day: "수요일", hours: 2 },
+  { day: "목요일", hours: 2 },
+  { day: "금요일", hours: 2 },
+  { day: "토요일", hours: 3 },
+  { day: "일요일", hours: 0 },
+];
+
 type PlanContextType = {
-    goal: Goal;
-    setGoal: Dispatch<SetStateAction<Goal>>;
+  goal: Goal;
+  setGoal: Dispatch<SetStateAction<Goal>>;
 
-    photos: Photo[];
-    setPhotos: Dispatch<SetStateAction<Photo[]>>;
+  goalId: number | null;
+  setGoalId: Dispatch<SetStateAction<number | null>>;
 
-    chapters: Chapter[];
-    setChapters: Dispatch<SetStateAction<Chapter[]>>;
+  bookId: number | null;
+  setBookId: Dispatch<SetStateAction<number | null>>;
 
-    readingCount: number;
-    setReadingCount: Dispatch<SetStateAction<number>>;
+  savedGoal: Goal | null;
+  setSavedGoal: Dispatch<SetStateAction<Goal | null>>;
 
-    strategy: "ai" | "all";
-    setStrategy: Dispatch<SetStateAction<"ai" | "all">>;
+  photos: Photo[];
+  setPhotos: Dispatch<SetStateAction<Photo[]>>;
 
-    schedule: DaySchedule[];
-    setSchedule: Dispatch<SetStateAction<DaySchedule[]>>;
+  chapters: Chapter[];
+  setChapters: Dispatch<SetStateAction<Chapter[]>>;
 
-    personalSchedules: PersonalSchedule[];
-    setPersonalSchedules: Dispatch<SetStateAction<PersonalSchedule[]>>;
-    studyRecords: StudyRecord[];
-setStudyRecords: Dispatch<SetStateAction<StudyRecord[]>>;
+  readingCount: number;
+  setReadingCount: Dispatch<SetStateAction<number>>;
 
-plan: PlanPreview | null;
-setPlan: Dispatch<SetStateAction<PlanPreview | null>>;
+  strategy: "ai" | "all";
+  setStrategy: Dispatch<SetStateAction<"ai" | "all">>;
+
+  schedule: DaySchedule[];
+  setSchedule: Dispatch<SetStateAction<DaySchedule[]>>;
+
+  personalSchedules: PersonalSchedule[];
+  setPersonalSchedules: Dispatch<SetStateAction<PersonalSchedule[]>>;
+
+  studyRecords: StudyRecord[];
+  setStudyRecords: Dispatch<SetStateAction<StudyRecord[]>>;
+
+  plan: PlanPreview | null;
+  setPlan: Dispatch<SetStateAction<PlanPreview | null>>;
+
+  // 서버 데이터가 변경될 때 증가시킬 값.
+  // 오늘·캘린더 연결 시 이 값을 기준으로 다시 조회.
+  planRevision: number;
+  setPlanRevision: Dispatch<SetStateAction<number>>;
 };
 
 export const PlanContext = createContext<PlanContextType | null>(null);

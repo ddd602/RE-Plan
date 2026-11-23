@@ -5,9 +5,9 @@ import BottomNav from "../components/BottomNav";
 import usePlanContext from "../hooks/usePlanContext";
 
 const editMenus = [
-  { label: "시험 날짜 수정", to: "/setgoal" },
-  { label: "목표 회독 수 · 회독 방식 수정", to: "/strategy" },
-  { label: "요일별 공부 시간 수정", to: "/weeklystudy" },
+{ label: "시험 날짜 수정", to: "/setgoal?mode=edit" },
+{ label: "목표 회독 수 · 회독 방식 수정", to: "/strategy?mode=edit" },
+{ label: "요일별 공부 시간 수정", to: "/weeklystudy?mode=edit" },
   { label: "교재 · 단원 정보 확인", to: "/checkcontents" },
 ];
 

@@ -14,47 +14,53 @@ import type {
   DaySchedule,
   PersonalSchedule,
   PlanPreview,
+  StudyRecord,
 } from "../contexts/PlanContext";
-
-
-
-import type { StudyRecord } from "../contexts/PlanContext";
 
 export default function PlanProvider({
   children,
 }: {
   children: ReactNode;
 }) {
-  // 목표·교재 정보
   const [goal, setGoal] = useState<Goal>(initialGoal);
 
-  // 선택한 목차 사진
-  const [photos, setPhotos] = useState<Photo[]>([]);
+  // 서버에 저장된 목표·교재 ID
+  const [goalId, setGoalId] = useState<number | null>(null);
+  const [bookId, setBookId] = useState<number | null>(null);
 
-  // 분석 후 확인·수정한 단원 목록
+  // 입력 중인 값과 서버 저장 완료 값을 구분
+  const [savedGoal, setSavedGoal] = useState<Goal | null>(null);
+
+  const [photos, setPhotos] = useState<Photo[]>([]);
   const [chapters, setChapters] = useState<Chapter[]>([]);
 
-  // 회독 수·전략
   const [readingCount, setReadingCount] = useState(3);
   const [strategy, setStrategy] = useState<"ai" | "all">("ai");
 
-  // 요일별 공부 시간
   const [schedule, setSchedule] =
     useState<DaySchedule[]>(initialSchedule);
 
-  // 날짜별 개인 일정
   const [personalSchedules, setPersonalSchedules] =
     useState<PersonalSchedule[]>([]);
 
-  const [studyRecords, setStudyRecords] = useState<StudyRecord[]>([]);
+  const [studyRecords, setStudyRecords] =
+    useState<StudyRecord[]>([]);
 
   const [plan, setPlan] = useState<PlanPreview | null>(null);
+
+  const [planRevision, setPlanRevision] = useState(0);
 
   return (
     <PlanContext.Provider
       value={{
         goal,
         setGoal,
+        goalId,
+        setGoalId,
+        bookId,
+        setBookId,
+        savedGoal,
+        setSavedGoal,
         photos,
         setPhotos,
         chapters,
@@ -68,9 +74,11 @@ export default function PlanProvider({
         personalSchedules,
         setPersonalSchedules,
         studyRecords,
-setStudyRecords,
-plan,
-setPlan,
+        setStudyRecords,
+        plan,
+        setPlan,
+        planRevision,
+        setPlanRevision,
       }}
     >
       {children}

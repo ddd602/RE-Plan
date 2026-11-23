@@ -1,92 +1,78 @@
-import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
+
 import MobileLayout from "../components/Layout";
 import BottomNav from "../components/BottomNav";
-import { getTodayStudy } from "../api/studies";
-import type { TodayResponse } from "../api/studies";
+import useSavedGoal from "../hooks/useSavedGoal";
 
-function getDateKey() {
-  const now = new Date();
-
-  return [
-    now.getFullYear(),
-    String(now.getMonth() + 1).padStart(2, "0"),
-    String(now.getDate()).padStart(2, "0"),
-  ].join("-");
-}
-
-function getDateLabel(value: string) {
-  const [year, month, day] = value.split("-").map(Number);
-  const date = new Date(year, month - 1, day);
+function getDateLabel(value?: string) {
+  const date = value
+    ? new Date(`${value}T12:00:00+09:00`)
+    : new Date();
 
   return date.toLocaleDateString("ko-KR", {
+    timeZone: "Asia/Seoul",
     month: "long",
     day: "numeric",
     weekday: "long",
   });
 }
 
-function getDday(examDate: string, todayDate: string) {
-  const remaining = Math.round(
-    (
-      new Date(`${examDate}T00:00:00Z`).getTime() -
-      new Date(`${todayDate}T00:00:00Z`).getTime()
-    ) / 86400000
-  );
+function getDday(value: number) {
+  if (value === 0) return "D-DAY";
 
-  if (remaining === 0) return "D-DAY";
-  return remaining > 0 ? `D-${remaining}` : `D+${Math.abs(remaining)}`;
+  return value > 0
+    ? `D-${value}`
+    : `D+${Math.abs(value)}`;
 }
 
+const statusLabels = {
+  PLANNED: "예정",
+  DONE: "완료",
+  PARTIAL: "일부 진행",
+  SKIPPED: "미진행",
+} as const;
+
 export default function Today() {
-  const [data, setData] = useState<TodayResponse | null>(null);
-  const [isLoading, setIsLoading] = useState(true);
-  const [error, setError] = useState("");
-  const [retryCount, setRetryCount] = useState(0);
+  const { data, isLoading, error, retry } = useSavedGoal(true);
 
-  useEffect(() => {
-    const controller = new AbortController();
+  const detail = data?.detail;
+  const today = data?.today;
 
-    async function loadToday() {
-      setIsLoading(true);
-      setError("");
-      setData(null);
-
-      try {
-        const result = await getTodayStudy(
-          getDateKey(),
-          controller.signal
-        );
-
-        if (!controller.signal.aborted) {
-          setData(result);
-        }
-      } catch (error) {
-        if (!controller.signal.aborted) {
-          setError(
-            error instanceof Error
-              ? error.message
-              : "오늘의 학습을 불러오지 못했어요."
-          );
-        }
-      } finally {
-        if (!controller.signal.aborted) {
-          setIsLoading(false);
-        }
-      }
-    }
-
-    void loadToday();
-
-    return () => controller.abort();
-  }, [retryCount]);
-
-  const firstTask = data?.tasks[0];
-  const goal = data?.goal;
-
-  const progress = goal
-    ? Math.min(100, Math.max(0, goal.progress))
+  const progress = today
+    ? Math.min(100, Math.max(0, today.progress_percent))
     : 0;
+
+  const tasks = (today?.tasks ?? []).map((item) => {
+    const chapter = data?.chapters.find(
+      (chapter) => chapter.id === item.chapter_id
+    );
+
+    return {
+      id: String(item.id),
+      date: item.date,
+      title: item.chapter_title,
+      round: item.round,
+      category: chapter?.category ?? "학습",
+      startPage: item.start_page,
+      endPage: item.end_page,
+      estimatedMinutes: item.estimated_minutes,
+      availableHours: (today?.available_minutes ?? 0) / 60,
+      status: item.status,
+      completedEndPage: item.completed_page ?? null,
+    };
+  });
+
+  // 아직 완료하지 않은 학습을 우선 표시
+  const firstTask =
+    tasks.find(
+      (task) =>
+        task.status === "PLANNED" || task.status === "PARTIAL"
+    ) ?? tasks[0];
+
+  const continuePath =
+    detail && detail.chapter_count > 0
+      ? "/checkcontents"
+      : "/contents";
 
   return (
     <MobileLayout
@@ -98,14 +84,32 @@ export default function Today() {
       }
       bottom={
         <div className="flex flex-col gap-3">
-          {firstTask && !isLoading && !error && (
-            <Link
-              to="/today-study"
-              state={{ task: firstTask }}
-              className="flex h-12 w-full items-center justify-center rounded-lg bg-neutral-900 text-sm font-semibold text-white"
-            >
-              오늘의 학습 보기
-            </Link>
+          {!isLoading && !error && (
+            <>
+              {!detail ? (
+                <Link
+                  to="/goal"
+                  className="flex h-12 w-full items-center justify-center rounded-lg bg-neutral-900 text-sm font-semibold text-white"
+                >
+                  학습 목표 만들기
+                </Link>
+              ) : !detail.has_plan ? (
+                <Link
+                  to={continuePath}
+                  className="flex h-12 w-full items-center justify-center rounded-lg bg-neutral-900 text-sm font-semibold text-white"
+                >
+                  학습 계획 이어서 만들기
+                </Link>
+              ) : firstTask ? (
+                <Link
+                  to="/today-study"
+                  state={{ task: firstTask }}
+                  className="flex h-12 w-full items-center justify-center rounded-lg bg-neutral-900 text-sm font-semibold text-white"
+                >
+                  오늘의 학습 보기
+                </Link>
+              ) : null}
+            </>
           )}
 
           <BottomNav />
@@ -113,7 +117,7 @@ export default function Today() {
       }
     >
       <p className="text-xs text-gray-500">
-        {getDateLabel(data?.date ?? getDateKey())}
+        {getDateLabel(today?.date)}
       </p>
 
       <h1 className="mt-4 text-2xl font-bold leading-snug">
@@ -132,33 +136,59 @@ export default function Today() {
 
           <button
             type="button"
-            onClick={() => setRetryCount((count) => count + 1)}
+            onClick={retry}
             className="mt-4 h-12 w-full rounded-lg border border-gray-300"
           >
             다시 불러오기
           </button>
         </div>
-      ) : data ? (
+      ) : !detail ? (
+        <Link
+          to="/goal"
+          className="mt-4 block rounded-lg border border-gray-200 p-4 text-sm"
+        >
+          아직 학습 목표가 없어요. 새 목표를 만들어 주세요.
+        </Link>
+      ) : (
         <>
-          {goal ? (
+          <div className="mt-4 rounded-lg border border-gray-200 bg-gray-50 p-4">
+            <h2 className="text-sm font-semibold">
+              {detail.exam_name}
+              {today && ` · ${getDday(today.d_day)}`}
+            </h2>
+
+            <p className="mt-2 text-xs leading-5 text-gray-500">
+              {detail.exam_date.replaceAll("-", ".")} 시험
+              {" · "}목표 {detail.target_rounds}회독
+              <br />
+              {today?.current_round != null
+                ? `현재 ${today.current_round}회독 진행 중`
+                : detail.has_plan
+                  ? "저장된 학습 계획을 확인해 주세요."
+                  : "학습 계획을 만드는 중이에요."}
+            </p>
+          </div>
+
+          {!detail.has_plan ? (
+            <div className="mt-4 rounded-lg border border-gray-200 bg-white p-4">
+              <h2 className="text-sm font-semibold">
+                목표는 저장됐어요
+              </h2>
+
+              <p className="mt-2 text-xs leading-5 text-gray-500">
+                목차와 공부 시간을 확인하고
+                <br />
+                학습 계획 만들기를 완료해 주세요.
+              </p>
+            </div>
+          ) : today ? (
             <>
-              <div className="mt-4 rounded-lg border border-gray-200 bg-gray-50 p-4">
-                <h2 className="text-sm font-semibold">
-                  {goal.examName} · {getDday(goal.examDate, data.date)}
-                </h2>
-
-                <p className="mt-2 text-xs leading-5 text-gray-500">
-                  {goal.examDate.split("-").join(".")} 시험
-                  {" · "}목표 {goal.readingCount}회독
-                  <br />
-                  현재 {goal.currentRound}회독 진행 중
-                </p>
-              </div>
-
               <div className="mt-5">
                 <div className="flex items-center justify-between text-sm">
                   <span>전체 학습 진행률</span>
-                  <span className="font-semibold">{progress}%</span>
+                  <span className="font-semibold">
+                    {progress}%
+                  </span>
                 </div>
 
                 <div
@@ -175,64 +205,89 @@ export default function Today() {
                   />
                 </div>
               </div>
+
+              {tasks.map((task) => (
+                <Link
+                  key={task.id}
+                  to="/today-study"
+                  state={{ task }}
+                  className="mt-4 block rounded-lg border border-gray-200 bg-white p-4"
+                >
+                  <div className="flex items-center justify-between gap-3 text-xs text-gray-500">
+                    <span>
+                      {task.round}회독 · {task.category}
+                    </span>
+
+                    <span className="shrink-0">
+                      {statusLabels[task.status]}
+                    </span>
+                  </div>
+
+                  <h2 className="mt-2 text-base font-semibold">
+                    {task.title}
+                  </h2>
+
+                  <p className="mt-3 text-sm">
+                    {task.startPage}–{task.endPage}페이지
+                  </p>
+
+                  <p className="mt-2 text-xs text-gray-500">
+                    예상 {task.estimatedMinutes}분
+                  </p>
+                </Link>
+              ))}
+
+              {tasks.length === 0 && (
+                <p className="mt-5 text-sm text-gray-500">
+                  {today.day_status === "OFF"
+                    ? "오늘은 학습을 배정하지 않는 쉬는 날이에요."
+                    : "오늘 배정된 학습이 없어요."}
+                </p>
+              )}
+
+              {today.unrecorded_count > 0 && (
+                <p className="mt-4 text-xs leading-5 text-gray-500">
+                  기록을 확인하지 않은 학습이{" "}
+                  {today.unrecorded_count}개 있어요.
+                </p>
+              )}
+
+              <div className="mt-4 rounded-lg border border-gray-200 bg-gray-50 p-4">
+                <h2 className="text-sm font-semibold">
+                  {today.feasibility.achievable
+                    ? "현재 계획으로 목표 달성 가능"
+                    : "학습 조건 조정이 필요해요"}
+                </h2>
+
+                <p className="mt-2 text-xs leading-5 text-gray-500">
+                  {today.feasibility.achievable
+                    ? "남은 기간의 공부 가능 시간을 기준으로 시험 전까지 완료할 수 있을 것으로 예상해요."
+                    : "목표와 남은 공부 가능 시간을 확인해 주세요."}
+                </p>
+
+                {!today.feasibility.achievable && (
+                  <Link
+                    to="/adjust-goal"
+                    className="mt-3 inline-block text-sm font-semibold underline underline-offset-4"
+                  >
+                    목표 조정 확인
+                  </Link>
+                )}
+              </div>
+
+              {(today.warnings ?? []).map((warning, index) => (
+                <p
+                  key={`${warning.code}-${index}`}
+                  role="status"
+                  className="mt-3 text-xs leading-5 text-gray-500"
+                >
+                  {warning.message}
+                </p>
+              ))}
             </>
-          ) : (
-            <Link
-              to="/goal"
-              className="mt-4 block rounded-lg border border-gray-200 p-4 text-sm"
-            >
-              아직 진행 중인 계획이 없어요. 학습 목표를 만들어 주세요.
-            </Link>
-          )}
-
-          {data.tasks.map((task) => (
-            <Link
-              key={task.id}
-              to="/today-study"
-              state={{ task }}
-              className="mt-4 block rounded-lg border border-gray-200 bg-white p-4"
-            >
-              <p className="text-xs text-gray-500">
-                {task.round}회독 · {task.category}
-              </p>
-
-              <h2 className="mt-2 text-base font-semibold">
-                {task.title}
-              </h2>
-
-              <p className="mt-3 text-sm">
-                {task.startPage}–{task.endPage}페이지
-              </p>
-
-              <p className="mt-2 text-xs text-gray-500">
-                예상 {task.estimatedMinutes}분
-              </p>
-            </Link>
-          ))}
-
-          {goal && data.tasks.length === 0 && (
-            <p className="mt-5 text-sm text-gray-500">
-              오늘 배정된 학습이 없어요.
-            </p>
-          )}
-
-          {goal && (
-            <div className="mt-4 rounded-lg border border-gray-200 bg-gray-50 p-4">
-              <h2 className="text-sm font-semibold">
-                {goal.canAchieveGoal
-                  ? "현재 계획으로 목표 달성 가능"
-                  : "학습 조건 조정이 필요해요"}
-              </h2>
-
-              <p className="mt-2 text-xs leading-5 text-gray-500">
-                {goal.canAchieveGoal
-                  ? "남은 기간의 공부 가능 시간을 기준으로 시험 전까지 완료할 수 있을 것으로 예상해요."
-                  : "목표와 남은 공부 가능 시간을 확인해 주세요."}
-              </p>
-            </div>
-          )}
+          ) : null}
         </>
-      ) : null}
+      )}
     </MobileLayout>
   );
 }

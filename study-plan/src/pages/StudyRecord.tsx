@@ -2,16 +2,23 @@ import { useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { ChevronLeft } from "lucide-react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
+
 import MobileLayout from "../components/Layout";
 import usePlanContext from "../hooks/usePlanContext";
+import { ApiError } from "../api/client";
 import { saveStudyRecord } from "../api/studies";
-import type { StudyFlow } from "../api/studies";
+import type { StudyFlow, StudyStatus } from "../api/studies";
 import { formatMinutes } from "./TodayStudy";
 
 export default function StudyRecord() {
   const navigate = useNavigate();
   const location = useLocation();
-  const { setStudyRecords } = usePlanContext();
+
+  const {
+    setStudyRecords,
+    setPlan,
+    setPlanRevision,
+  } = usePlanContext();
 
   const flow = location.state as StudyFlow | null;
 
@@ -30,9 +37,9 @@ export default function StudyRecord() {
   );
 
   const [error, setError] = useState("");
+  const [fieldErrors, setFieldErrors] =
+    useState<Record<string, string>>({});
   const [isSaving, setIsSaving] = useState(false);
-
-  // 연속 클릭으로 같은 요청이 중복 전송되는 것을 방지
   const savingRef = useRef(false);
 
   if (!flow?.task) {
@@ -67,12 +74,16 @@ export default function StudyRecord() {
       ? "● 전체 완료"
       : "◐ 일부 진행";
 
+  function clearErrors() {
+    setError("");
+    setFieldErrors({});
+  }
+
   async function submitRecord(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
 
     if (savingRef.current) return;
-
-    setError("");
+    clearErrors();
 
     if (!isMissed && !validPage) {
       setError(
@@ -87,14 +98,14 @@ export default function StudyRecord() {
       !isMissed &&
       (minutes.trim() === "" ||
         !Number.isInteger(actualMinutes) ||
-        actualMinutes < 1 ||
+        actualMinutes < 0 ||
         actualMinutes > 1440)
     ) {
-      setError("실제 공부 시간을 1–1440분 사이로 입력해 주세요.");
+      setError("실제 공부 시간을 0~1440분 사이로 입력해 주세요.");
       return;
     }
 
-    const status = isMissed
+    const status: StudyStatus = isMissed
       ? "missed"
       : page === task.endPage
         ? "completed"
@@ -104,14 +115,12 @@ export default function StudyRecord() {
     setIsSaving(true);
 
     try {
-      // 서버에 기록 저장 및 일정 재조정 요청
       const result = await saveStudyRecord(task, {
         status,
         completedEndPage: isMissed ? null : page,
         actualMinutes,
       });
 
-      // 서버가 반환한 기록으로 Context 갱신
       setStudyRecords((previous) => {
         const exists = previous.some(
           (item) => item.id === result.record.id
@@ -119,23 +128,27 @@ export default function StudyRecord() {
 
         return exists
           ? previous.map((item) =>
-              item.id === result.record.id
-                ? result.record
-                : item
+              item.id === result.record.id ? result.record : item
             )
           : [...previous, result.record];
       });
 
-      // 저장 결과와 변경된 일정을 다음 화면으로 전달
+      setPlan(null);
+      setPlanRevision((revision) => revision + 1);
+
       navigate("/study-replan", {
         state: result,
         replace: true,
       });
     } catch (error) {
+      if (error instanceof ApiError) {
+        setFieldErrors(error.fields);
+      }
+
       setError(
         error instanceof Error
           ? error.message
-          : "학습 기록을 저장하지 못했어요. 다시 시도해 주세요."
+          : "학습 기록을 저장하지 못했어요."
       );
     } finally {
       savingRef.current = false;
@@ -156,7 +169,6 @@ export default function StudyRecord() {
           >
             <ChevronLeft size={20} />
           </button>
-
           <span>실제 진도 기록</span>
         </div>
       }
@@ -167,9 +179,7 @@ export default function StudyRecord() {
           disabled={isSaving}
           className="h-12 w-full rounded-lg bg-neutral-900 text-sm font-semibold text-white disabled:cursor-not-allowed disabled:opacity-50"
         >
-          {isSaving
-            ? "기록 저장 중…"
-            : "기록 저장하고 자동 조정"}
+          {isSaving ? "기록 저장 중…" : "기록 저장하고 자동 조정"}
         </button>
       }
     >
@@ -187,7 +197,7 @@ export default function StudyRecord() {
         </h2>
 
         <p className="mt-3 text-sm">
-          오늘의 목표 {task.startPage}–{task.endPage}페이지
+          배정된 목표 {task.startPage}–{task.endPage}페이지
         </p>
 
         <p className="mt-3 text-xs text-gray-500">
@@ -219,11 +229,26 @@ export default function StudyRecord() {
               value={lastPage}
               onChange={(event) => {
                 setLastPage(event.target.value);
-                setError("");
+                clearErrors();
               }}
+              aria-invalid={Boolean(fieldErrors.completed_page)}
+              aria-describedby={
+                fieldErrors.completed_page
+                  ? "completed-page-error"
+                  : undefined
+              }
               placeholder={`${task.startPage}–${task.endPage}`}
               className="h-12 w-full rounded-lg border border-gray-300 px-3 text-base disabled:opacity-50"
             />
+
+            {fieldErrors.completed_page && (
+              <span
+                id="completed-page-error"
+                className="text-xs text-red-600"
+              >
+                {fieldErrors.completed_page}
+              </span>
+            )}
           </label>
         )}
 
@@ -233,7 +258,7 @@ export default function StudyRecord() {
             <input
               type="number"
               inputMode="numeric"
-              min={isMissed ? 0 : 1}
+              min={0}
               max={1440}
               step={1}
               required
@@ -241,23 +266,46 @@ export default function StudyRecord() {
               value={minutes}
               onChange={(event) => {
                 setMinutes(event.target.value);
-                setError("");
+                clearErrors();
               }}
+              aria-invalid={Boolean(fieldErrors.actual_minutes)}
+              aria-describedby={
+                fieldErrors.actual_minutes
+                  ? "actual-minutes-error"
+                  : undefined
+              }
               className="min-w-0 flex-1 bg-transparent text-base disabled:opacity-50"
             />
             <span>분</span>
           </div>
+
+          {fieldErrors.actual_minutes && (
+            <span
+              id="actual-minutes-error"
+              className="text-xs text-red-600"
+            >
+              {fieldErrors.actual_minutes}
+            </span>
+          )}
         </label>
 
         {error && (
-          <p role="alert" className="text-sm text-red-600">
-            {error}
-          </p>
+          <div>
+            <p role="alert" className="text-sm text-red-600">
+              {error}
+            </p>
+            <Link
+              to="/today"
+              className="mt-2 inline-block text-xs underline"
+            >
+              오늘 화면에서 최신 기록 확인
+            </Link>
+          </div>
         )}
 
         {isSaving && (
           <p role="status" className="text-sm text-gray-500">
-            학습 기록을 저장하고 남은 일정을 조정하고 있어요.
+            학습 기록을 저장하고 있어요.
           </p>
         )}
       </form>
@@ -274,12 +322,12 @@ export default function StudyRecord() {
           <br />
           {remainingPages > 0
             ? `남음 ${task.startPage + completedPages}–${task.endPage}p · ${remainingPages}페이지`
-            : "오늘 배정된 범위를 모두 완료했어요."}
+            : "배정된 범위를 모두 완료했어요."}
         </p>
       </div>
 
       <p className="mt-5 text-xs leading-5 text-gray-500">
-        완료한 페이지는 다시 배정하지 않아요.
+        완료한 페이지는 같은 회독에서 다시 배정하지 않아요.
         <br />
         입력 가능 범위: {task.startPage}–{task.endPage}페이지
       </p>
