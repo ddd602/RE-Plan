@@ -1,4 +1,5 @@
 import { useState } from "react";
+import OnboardingProgress from "../components/OnboardingProgress";
 import type { ChangeEvent } from "react";
 import MobileLayout from "../components/Layout";
 import usePlanContext from "../hooks/usePlanContext";
@@ -222,9 +223,7 @@ async function handleAnalyze() {
         </>
       ) : (
         <>
-          <p className="mb-3 text-xs text-gray-500">
-            새 계획 2/6 - 목차
-          </p>
+          <OnboardingProgress step={2} label="목차" />
 
           <h1 className="text-2xl font-bold leading-snug">
             목차를 사진으로 올려요

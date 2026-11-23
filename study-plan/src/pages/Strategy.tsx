@@ -2,7 +2,7 @@ import MobileLayout from "../components/Layout";
 import { ChevronLeft, Minus, Plus } from "lucide-react";
 import { Link, useNavigate } from "react-router-dom";
 import usePlanContext from "../hooks/usePlanContext";
-
+import OnboardingProgress from "../components/OnboardingProgress";
 export default function ReadingStrategy() {
   const navigate = useNavigate();
   const {
@@ -36,10 +36,7 @@ export default function ReadingStrategy() {
         </Link>
       }
     >
-      <p className="mb-4 text-xs text-gray-500">
-        새 계획 3/6 - 회독 전략
-      </p>
-
+	<OnboardingProgress step={3} label="회독 전략" />
       <h1 className="text-2xl leading-snug font-bold">
         몇 번, 어떻게 공부할까요?
       </h1>

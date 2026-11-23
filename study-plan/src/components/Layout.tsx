@@ -12,22 +12,21 @@ export default function Layout({
   bottom,
 }: LayoutProps) {
   return (
-    // 기존 레이아웃 JSX
-    <div className="min-h-dvh bg-gray-100">
-      <div className="mx-auto flex h-dvh w-full max-w-[430px] flex-col bg-white">
+    <div className="min-h-dvh bg-[var(--app-background)]">
+      <div className="replan-app mx-auto flex h-dvh w-full max-w-[430px] flex-col overflow-hidden bg-[var(--app-surface)] text-[var(--app-text)]">
         {/* 상단 */}
-        <header className="flex h-14 shrink-0 items-center px-5 font-semibold">
+        <header className="flex h-14 shrink-0 items-center border-b border-[var(--app-border)] px-5 text-sm font-semibold">
           <div className="-ml-2">{title}</div>
         </header>
 
-        {/* 페이지마다 바뀌는 내용 */}
+        {/* 페이지 내용 */}
         <main className="min-h-0 flex-1 overflow-y-auto px-5 py-6">
           {children}
         </main>
 
-        {/* 하단 버튼 */}
+        {/* 하단 버튼 및 내비게이션 */}
         {bottom && (
-          <footer className="shrink-0 border-t border-gray-200 px-5 pt-3 pb-[max(20px,env(safe-area-inset-bottom))]">
+          <footer className="shrink-0 border-t border-[var(--app-border)] bg-[var(--app-surface)] px-5 pt-3 pb-[max(16px,env(safe-area-inset-bottom))]">
             {bottom}
           </footer>
         )}

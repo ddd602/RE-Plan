@@ -1,4 +1,5 @@
 import { useState } from "react";
+import OnboardingProgress from "../components/OnboardingProgress";
 import type { FormEvent } from "react";
 import MobileLayout from "../components/Layout";
 import { ChevronLeft } from "lucide-react";
@@ -158,9 +159,7 @@ export default function AnalysisContent() {
         )
       }
     >
-      <p className="mb-3 text-xs text-gray-500">
-        새 계획 2/6 - 분석 결과
-      </p>
+	<OnboardingProgress step={2} label="분석 결과" />
 
       <h1 className="text-2xl font-bold leading-snug">
         {isFormOpen
